@@ -53,7 +53,7 @@ def retrieve_all_threads(user_id):
     all_threads = []
     for checkpoint in checkpointer.list(None):
         thread_id = checkpoint.config['configurable']['thread_id']
-        if  (str(thread_id).startswith(user_id)) and thread_id not in seen:
+        if  (str(thread_id).startswith(str(user_id))) and thread_id not in seen:
             all_threads.append(thread_id)
             seen.add(thread_id)
 
