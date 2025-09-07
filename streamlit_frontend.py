@@ -1,6 +1,6 @@
 import streamlit as st
 from langgraph_backend import chatbot, retrieve_all_threads, generate_chat_name, persist_chat_name_metadata, delete_thread_from_checkpointer
-from langchain_core.messages import HumanMessage
+from langchain_core.messages import HumanMessage, AIMessage, ToolMessage
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 
@@ -129,10 +129,6 @@ for thread_id in st.session_state['chat_threads']:
     chat_name = get_chat_name(thread_id)
     display_chat_header = chat_name
 
-    # if st.session_state['current_view_thread'] == thread_id:
-        
-        
-
     with col1:
         if st.session_state['current_view_thread'] == thread_id:
             # Use HTML-styled button for active chat
@@ -160,33 +156,20 @@ for thread_id in st.session_state['chat_threads']:
                 temp_messages = []
                 for message in messages:
                     if isinstance(message, HumanMessage):
-                        role = 'user'
-                    else:
-                        role = 'assistant'
-                    temp_messages.append({'role': role, 'content': message.content})
+                        
+                        temp_messages.append({'role': 'user', 'content': message.content})
+                    elif isinstance(message, AIMessage):
+                        # only keep messages from final response node
+                        if (
+                            isinstance(message.content, str)
+                            and len(message.content.strip())
+                            # and message.additional_kwargs.get("langgraph_node") == "final_response_node"
+                        ):
+                            temp_messages.append({'role': 'assistant', 'content': message.content})
                 
                 st.session_state['message_history'] = temp_messages
                 st.rerun()
         
-        
-        
-        # if st.button(display_chat_header, key=thread_id):
-        #     st.session_state['current_view_thread'] = thread_id
-        #     st.session_state['thread_id'] = thread_id
-        #     messages = load_conversation(thread_id)
-
-        #     temp_messages = []
-
-        #     for message in messages:
-        #         if isinstance(message, HumanMessage):
-        #             role= 'user'
-        #         else:
-        #             role = 'assistant'
-        #         temp_messages.append({'role': role, 'content': message.content})
-            
-        #     st.session_state['message_history'] = temp_messages
-
-        #     st.rerun()
     
     with col2:
         if st.session_state['has_new_chat'] == False:
@@ -234,24 +217,51 @@ if user_input:
 
     with st.chat_message('assistant'):
 
+        # ✅ Added tool-handling logic from temporary frontend
+        status_holder = {"box": None}
         message_placeholder = st.empty()
-        full_response = ""
-    
-        # Stream the content and accumulate it
-        for message_chunk, metadata in chatbot.stream(
-            {'messages': [HumanMessage(content=user_input)]},
-            config=CONFIG,
-            stream_mode='messages'
-        ):
-            if message_chunk.content:
-                full_response += message_chunk.content
-                # Update the placeholder with markdown rendering
-                message_placeholder.markdown(full_response + "|")  
         
-        # Final update without cursor
-        message_placeholder.markdown(full_response)
 
-    ai_message = full_response
+        def ai_only_stream():
+            full_response = ""
+
+            for message_chunk, metadata in chatbot.stream(
+                {'messages': [HumanMessage(content=user_input)]},
+                config=CONFIG,
+                stream_mode='messages'
+            ):
+                # Show tool usage
+                if isinstance(message_chunk, ToolMessage):
+                    tool_name = getattr(message_chunk, "name", "tool")
+                    if status_holder["box"] is None:
+                        status_holder["box"] = st.status(
+                            f"🔧 Using `{tool_name}` …", expanded=True
+                        )
+                    else:
+                        status_holder["box"].update(
+                            label=f"🔧 Using `{tool_name}` …",
+                            state="running",
+                            expanded=True,
+                        )
+
+                # Stream assistant tokens
+                if isinstance(message_chunk, AIMessage) and isinstance(message_chunk.content, str) and metadata.get('langgraph_node') == 'final_response_node':
+                    full_response += message_chunk.content
+                    message_placeholder.markdown(full_response + "|")  
+
+            # Finalize assistant output
+            message_placeholder.markdown(full_response)
+            return full_response
+
+        
+
+    ai_message = ai_only_stream()
+
+    if status_holder["box"] is not None:
+            status_holder["box"].update(
+                label="✅ Tool finished", state="complete", expanded=False
+            )
+
     st.session_state['message_history'].append({'role': 'assistant', 'content': ai_message})
 
     if 'chat_name' not in metadata:
@@ -266,4 +276,3 @@ if user_input:
         else:
             st.session_state['chat_threads'].insert(0, st.session_state['thread_id'])
         st.rerun()
-    
