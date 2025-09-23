@@ -277,7 +277,15 @@ def delete_thread_from_checkpointer(thread_id):
     ]
 
 def generate_chat_name(user_input):
-    prompt = f"Generate a concise chat title (≤5 words) from this input: {user_input}"
+    prompt = f"""
+            You are a chat name generator.
+            Generate a single, concise chat title (maximum 5 words) from the following input:
+
+            {user_input}
+
+            Return only the title text, without explanations, quotes, bullet points, or extra words.
+            """
+    # prompt = f"Generate a concise chat title (≤5 words) from this input: {user_input}"
     response = llm.invoke(prompt)
     return response.content.strip()
 
